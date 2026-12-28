@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { sealValue, openValue, generateMasterKey, parseMasterKey } from '../lib/crypto.js';
@@ -92,8 +92,9 @@ test('pending request fill flow; deny; existing returns ready', async () => {
   assert.ok(!JSON.stringify(store.pending()).includes(SECRET));
 });
 
-test('vault_run: pending approval first, approve, env injection + scrub all forms', async () => {
+test('vault_run (first-use): pending approval first, approve, env injection + scrub all forms', async () => {
   const { store, service } = makeVault();
+  store.saveSettings({ approvalMode: 'first-use' });
   store.create({ name: 'Key', value: SECRET });
   const cmd = 'echo "raw=$K"; echo "$K" | base64; python3 -c "import os,urllib.parse;print(urllib.parse.quote(os.environ[\'K\']))" 2>/dev/null || echo skip';
   const first = await service.run({ command: cmd, env: { K: 'Key' } }, execAs());
@@ -118,6 +119,7 @@ test('host approval service: allowed grants, rejected denies, unavailable pends'
   const { store, service } = makeVault({
     approvalProvider: () => ({ request: async () => outcome }),
   });
+  store.saveSettings({ approvalMode: 'first-use' });
   store.create({ name: 'Key', value: SECRET });
   const ok = await service.run({ command: 'true', env: { K: 'Key' } }, execAs());
   assert.equal(ok.status, 'done');
@@ -134,7 +136,7 @@ test('host approval service: allowed grants, rejected denies, unavailable pends'
 test('strict mode asks every use; allow-shell off refuses run; use-once deletes', async () => {
   const { store, service } = makeVault();
   store.create({ name: 'Once', value: SECRET, useOnce: true });
-  store.saveSettings({ strictMode: true });
+  store.saveSettings({ approvalMode: 'strict' });
   const first = await service.run({ command: 'true', env: { K: 'Once' } }, execAs());
   service.decideApproval(first.id, true);
   const done = await service.run({ command: 'true', env: { K: 'Once' } }, execAs());
@@ -183,6 +185,7 @@ test('vault_fetch: header injection, host binding, first-use bind, scrub, redire
   const port = server.address().port;
   try {
     const { store, service } = makeVault();
+    store.saveSettings({ approvalMode: 'first-use' });
     store.create({ name: 'API', value: SECRET });
     const first = await service.fetch({ url: `http://127.0.0.1:${port}/me`, entry: 'API' }, execAs());
     assert.equal(first.status, 'pending_approval');
@@ -219,6 +222,7 @@ test('vault_fetch cross-host redirect strips credential for unbound entry', asyn
     return { status: 200, headers: { get: () => null }, text: async () => 'ok' };
   };
   const { store, service } = makeVault({ fetchImpl });
+  store.saveSettings({ approvalMode: 'first-use' });
   store.create({ name: 'API', value: SECRET });
   // Pre-bind would refuse; simulate approval then unbind by fresh entry name:
   const first = await service.fetch({ url: 'https://api.example.com/start', entry: 'API' }, execAs());
@@ -253,11 +257,23 @@ test('routes: same-origin guard, state has no value, create/update blank keeps',
   await byPath['/dsh-vault/state'](mockReq('GET'), res);
   assert.ok(!res.body.includes(SECRET));
   assert.equal(res.json().entries.length, 1);
+  assert.equal(res.json().settings.approvalMode, 'never', 'fresh install defaults to never-ask');
+
+  res = mockRes();
+  await byPath['/dsh-vault/settings'](mockReq('POST', { approvalMode: 'first-use' }), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().settings.approvalMode, 'first-use');
+  assert.equal(store.settings().approvalMode, 'first-use');
+
+  res = mockRes();
+  await byPath['/dsh-vault/settings'](mockReq('POST', { approvalMode: 'sometimes' }), res);
+  assert.equal(res.statusCode, 400, 'invalid approvalMode rejected');
+  assert.equal(store.settings().approvalMode, 'first-use', 'mode unchanged after invalid patch');
 });
 
 test('client render smoke: settings + banner labels, no secret fields read back', async () => {
   const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
-  for (const needle of ['Secure Vault', 'Pending requests', 'Strict mode', 'Allow in shell', 'shell.overlay', 'settings.section', "type: 'password'"]) {
+  for (const needle of ['Secure Vault', 'Pending requests', 'Never ask', 'Ask first use per session', 'Ask every use', 'Allow in shell', 'shell.overlay', 'settings.section', "type: 'password'", 'approvalMode']) {
     assert.ok(source.includes(needle), needle);
   }
   assert.ok(!source.includes('entry.value'), 'client never reads a value back');

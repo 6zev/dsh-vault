@@ -1,6 +1,6 @@
 {
   "meta": {
-    "description": "Secure Vault: store secrets in Settings, the agent uses them by reference (vault:<id>) with approval; values are encrypted on the dsh host, injected server-side into shell env or fetch headers, and scrubbed from output.",
-    "title": "Vault — secrets the agent can use without seeing"
+    "description": "Secure Vault: store secrets in Settings, the agent uses them by reference (vault:<id>) \u2014 existing entries without asking by default, only a missing entry prompts a fill form; values are encrypted on the dsh host, injected server-side into shell env or fetch headers, and scrubbed from output.",
+    "title": "Vault \u2014 secrets the agent can use without seeing"
   }
 }
