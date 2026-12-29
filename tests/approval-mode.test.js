@@ -105,7 +105,7 @@ test('boundaries still enforced in never mode: host mismatch, allow-shell off, u
   store.create({ name: 'Bound', value: SECRET, host: 'api.example.com' });
   await assert.rejects(
     () => service.fetch({ url: 'https://evil.example.com/me', entry: 'Bound' }, execAs()),
-    /bound to api\.example\.com/,
+    /bound to https:\/\/api\.example\.com/,
   );
 
   store.create({ name: 'Once', value: SECRET, useOnce: true });

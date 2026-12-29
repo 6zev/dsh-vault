@@ -43,14 +43,22 @@ dsh plugin --profile web add github:6zev/dsh-vault
     names are refused even via `passEnv`. Timeout kills the whole
     process group.
   - `vault_fetch {url, entry, authScheme: bearer|basic|header}` —
-    **origin-bound** header injection (scheme + host + port); the
-    first fetch binds an unbound entry to that origin (audited).
+    **origin-bound** header injection (scheme + host + port, always
+    pinned; bare-host input normalizes to `https://host`, port 443);
+    the first fetch binds an unbound entry to that origin (audited).
     Plaintext `http` is refused unless the entry is explicitly bound
-    to an `http://host:port` origin (loopback unbound excepted, which
-    auto-binds); a legacy plain-host binding implies https. Redirects
-    that change origin (host, https→http downgrade, or port) never
-    carry the credential — bound entries refuse them outright. The
-    response is streamed with a byte cap, not buffered whole.
+    to an `http://host:port` origin. **SSRF boundary:** private /
+    loopback / link-local destinations (including cloud metadata
+    `169.254.169.254` and `.local`/`.internal` names) are refused
+    unless the entry is bound to that exact origin — binding is the
+    consent; the vault's own Settings routes are never a fetch
+    target, and caller headers that would impersonate the Settings
+    UI (`x-dsh-vault`, `Origin`, `Cookie`, `Host`, …) are stripped.
+    Redirects that change origin (host, https→http downgrade, or
+    port) never carry the credential — bound entries refuse them
+    outright, private redirect targets are refused; 307/308 keep
+    method+body. The response is streamed with a byte cap and a
+    total deadline, not buffered whole.
 - **Approval modes** (Settings > Vault > Protection, `/vault status`
   shows the current one):
   - **Never ask** (`never`, **default**) — an existing entry is used
@@ -76,18 +84,24 @@ dsh plugin --profile web add github:6zev/dsh-vault
   The first fetch still auto-binds an unbound entry to that origin in
   `never` mode (audited as `host_bound`); pre-bind the origin in
   Settings if you want that pinned before any use.
-  **Upgrading to 0.2.1:** bindings are origins now. A bare-host
-  binding stored by ≤0.2.0 (e.g. auto-bound `127.0.0.1` from a
-  loopback http fetch) is read as https-only, so re-bind such an
-  entry explicitly to `http://127.0.0.1:<port>` in Settings if you
-  still fetch it over loopback http.
+  **Upgrading to 0.2.2:** bare-host bindings now pin port 443 (0.2.1
+  allowed any https port) — re-bind with an explicit port
+  (`https://api.example.com:8443`) if the API lives on one. Unbound
+  loopback/private fetch is refused (SSRF boundary): bind loopback
+  APIs explicitly (`http://127.0.0.1:<port>`) in Settings or via
+  `vault_request` host. A bare-host binding stored by ≤0.2.0 (e.g.
+  auto-bound `127.0.0.1`) is read as https-only.
   **Upgrading from 0.1.x:** a legacy `strictMode: true` migrates to
   `strict`; anything else becomes `never` — note this is a behavior
   change from 0.1.x's ask-first-use default. Tighten it any time in
   Settings > Vault > Protection.
-- **Use-once** entries are deleted after their first completed use.
+- **Use-once** entries are claimed atomically (a concurrent second
+  use is refused) and deleted once the credential is dispatched —
+  including when the fetch then fails or a redirect is refused; a
+  shell command that never spawned does not consume the entry.
+  Pending approvals expire after 24h, fill requests after 7 days.
 - **Subagent** sessions (`origin: subagent` / delegation depth > 0) are
-  refused request + use.
+  refused list + request + use.
 - **Commands**: `/vault status|list|pending|rotate`.
 - **Audit ledger** `$DSH_HOME/vault/audit.jsonl` — request/create/use/
   approve/deny/delete/rotate with entry id, scope, session, timestamp.
@@ -110,8 +124,11 @@ unique fragment — ambiguous matches are refused with candidates listed.
   `DSH_VAULT_KEY` is set** (the env key would override the rotated
   keyfile on restart and orphan every entry; unset it first or rotate
   the env value yourself). Rotate is crash-atomic (journal + staged
-  `*.new` files, old pair kept as `*.bak`): a crash mid-rotate leaves
-  the vault fully old or fully new, recovered on next load.
+  `*.new` files): a crash mid-rotate leaves the vault fully old or
+  fully new, recovered on next load. The pre-rotate `*.bak` pair
+  exists only inside that journal window and is shredded (overwrite
+  + unlink) as soon as the rotate commits or recovers — a legacy
+  `.bak` pair from ≤0.2.1 is shredded on first load.
 - Settings routes require the plugin enabled, an `x-dsh-vault: 1`
   header and a matching `Origin` on **every** route (state included),
   since plugin routes are not behind the host token gate in every
@@ -131,7 +148,11 @@ itself makes) — in the default never-ask mode the agent can run such
 a command with an existing entry without prompting you. That is the
 convenience/security tradeoff of `never`: switch to `first-use` or
 `strict`, turn Allow in shell off (fetch-only, host-bound), or bind
-hosts, if you want a prompt or a narrower surface.
+hosts, if you want a prompt or a narrower surface. The SSRF boundary
+checks literal private/loopback destinations and local naming
+suffixes; a public DNS name that resolves (or rebinds) to a private
+address is not detected — there is no DNS lookup on the fetch path,
+so bind origins you trust and keep dsh itself behind auth.
 Placeholder substitution (`{{vault:name}}` inside the command string)
 is deliberately **not** offered: it would put the value in the command
 line (visible in `ps`) — use env injection.
@@ -139,7 +160,8 @@ line (visible in `ps`) — use env injection.
 Scrubbing covers exact values of any length plus URL-encoded and
 base64 forms, registered per use (usernames are metadata and are not
 masked); the master key and secret-looking host env values are also
-registered as defense-in-depth. A very short secret may mask
+registered as defense-in-depth. A secret prefix left at the byte-cap
+cut of truncated output is masked too. A very short secret may mask
 coincidental output. A value transformed further (reversed, split,
 hashed) is not caught.
 

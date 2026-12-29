@@ -140,8 +140,9 @@ test('P0-3 rotate crash recovery: pre-commit discard, post-commit complete', () 
   assert.equal(rotated.entries, 1);
   assert.notEqual(store.listRecords()[0].sealed.data, oldSealed.data);
   assert.equal(store.secret(store.listRecords()[0]), SECRET);
-  assert.ok(existsSync(join(store.dir, 'entries.json.bak')), 'entries backup kept');
-  assert.ok(existsSync(join(store.dir, 'master.key.bak')), 'key backup kept');
+  // 0.2.2: .bak pair is shredded once rotate commits (decryptable copy).
+  assert.ok(!existsSync(join(store.dir, 'entries.json.bak')), 'entries backup shredded');
+  assert.ok(!existsSync(join(store.dir, 'master.key.bak')), 'key backup shredded');
 
   // crash BEFORE commit point: .new files, no journal -> old pair intact
   const a = makeVault();

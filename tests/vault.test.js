@@ -197,7 +197,9 @@ test('vault_fetch: header injection, host binding, first-use bind, scrub, redire
   try {
     const { store, service } = makeVault();
     store.saveSettings({ approvalMode: 'first-use' });
-    store.create({ name: 'API', value: SECRET });
+    // 0.2.2 SSRF boundary: loopback requires an explicit exact-origin
+    // binding; unbound loopback fetch is refused before approval.
+    store.create({ name: 'API', value: SECRET, host: `http://127.0.0.1:${port}` });
     const first = await service.fetch({ url: `http://127.0.0.1:${port}/me`, entry: 'API' }, execAs());
     assert.equal(first.status, 'pending_approval');
     service.decideApproval(first.id, true);
@@ -205,7 +207,7 @@ test('vault_fetch: header injection, host binding, first-use bind, scrub, redire
     assert.equal(result.httpStatus, 200);
     assert.equal(seen.at(-1).auth, `Bearer ${SECRET}`);
     assert.ok(!result.responseBody.includes(SECRET));
-    assert.equal(store.listEntries()[0].host, `http://127.0.0.1:${port}`, 'first fetch binds origin');
+    assert.equal(store.listEntries()[0].host, `http://127.0.0.1:${port}`, 'explicit loopback binding');
     // bound entry refused for other host (before approval)
     await assert.rejects(
       () => service.fetch({ url: 'https://evil.example.com/me', entry: 'API' }, execAs()),
