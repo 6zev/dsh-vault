@@ -140,10 +140,29 @@ unique fragment — ambiguous matches are refused with candidates listed.
   + unlink) as soon as the rotate commits or recovers — a legacy
   `.bak` pair from ≤0.2.1 is shredded on first load.
 - Settings routes require the plugin enabled, an `x-dsh-vault: 1`
-  header and a matching `Origin` on **every** route (state included),
-  since plugin routes are not behind the host token gate in every
-  version. Residual: a LAN attacker who can set headers freely is
-  equivalent to UI access — keep dsh behind its own auth/proxy.
+  header and same-origin evidence on **every** route (state
+  included), since plugin routes are not behind the host token gate
+  in every version. Evidence is proxy-aware (0.2.4): `Origin`
+  matching `Host`, or — behind a reverse proxy, where `Origin`
+  carries the public domain and `Host` the internal one — `Origin`
+  matching `X-Forwarded-Host` / `Forwarded host=` corroborated by
+  browser fetch metadata; browsers omit `Origin` on same-origin
+  GET, so absent `Origin` is accepted with
+  `sec-fetch-site: same-origin`/`none`. `sec-fetch-site: cross-site`
+  is always rejected, malformed/conflicting forwarded hosts are
+  rejected, and a caller with neither `Origin` nor fetch metadata
+  (curl/LAN) is rejected. Have the proxy overwrite (not
+  append-trust) `X-Forwarded-Host`. Residual: a LAN attacker who
+  can set headers freely (including spoofed forwarded/fetch-metadata
+  headers) is equivalent to UI access, and a DNS-rebinding page is
+  same-origin to itself — keep dsh behind its own auth/proxy.
+  Guard rejections are logged with reason + evidence headers, and
+  the Settings page shows the real status/error on load failure.
+  Note the dsh host's own request fence runs first and requires an
+  attached `Origin` to name the `Host` authority (it ignores
+  forwarded headers): behind a reverse proxy, pass the public
+  `Host` through and list it in the host's `trustedHosts`, or every
+  dsh API route — not just vault — answers 403 `forbidden`.
 - `settings.json`, `pending.json` (no secrets), `audit.jsonl`.
 
 **Honest limits.** This protects against vault-file / backup / log

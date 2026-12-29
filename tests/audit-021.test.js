@@ -188,9 +188,10 @@ test('P0-4 routes: enabled + custom header + Origin required on every route', as
   assert.equal(res.statusCode, 403, 'missing x-dsh-vault header rejected');
   assert.equal(store.listEntries().length, 1);
 
-  res = mockRes(); // header present, Origin missing
+  res = mockRes(); // header present, Origin + fetch metadata missing (curl shape;
+  // 0.2.4 accepts no-Origin only with sec-fetch-site same-origin/none — see guard-024)
   await byPath['/dsh-vault/state'](mockReq('GET', undefined, { host: 'localhost', 'x-dsh-vault': '1' }), res);
-  assert.equal(res.statusCode, 403, 'state requires Origin');
+  assert.equal(res.statusCode, 403, 'state requires Origin or fetch-metadata evidence');
 
   res = mockRes(); // wrong origin with header
   await byPath['/dsh-vault/state'](

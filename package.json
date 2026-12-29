@@ -1,6 +1,6 @@
 {
   "name": "dsh-vault",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "DeepSeek Harness plugin: Secure Vault — user stores secrets in a secure form (Settings > Vault + pending banner), the model only sees vault:<id> references, values are AES-256-GCM encrypted on the dsh host and injected server-side into shell env (vault_run) or fetch headers (vault_fetch, host-bound); existing entries are used without asking by default (approval modes never/first-use/strict, only a missing entry prompts a fill form), output scrubbed, allow-in-shell toggle, use-once entries, audit ledger",
   "type": "module",
   "engines": { "node": ">=22", "dsh": ">=0.2.0-rc.1" },
