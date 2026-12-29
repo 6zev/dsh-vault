@@ -8,7 +8,8 @@ into a shell command's environment (`vault_run`) or an HTTP header
 (`vault_fetch`, host-bound). Existing entries are used **without
 asking** by default; the user is only prompted to fill an entry that
 does not exist yet. Tool output is
-scrubbed of the exact value (and its URL-encoded / base64 forms).
+scrubbed of the exact value and its common encoded forms (URL/form
+encoding, base64 including wrapped, hex, JSON-escaped).
 
 ## Install
 
@@ -49,9 +50,15 @@ dsh plugin --profile web add github:6zev/dsh-vault
     Plaintext `http` is refused unless the entry is explicitly bound
     to an `http://host:port` origin. **SSRF boundary:** private /
     loopback / link-local destinations (including cloud metadata
-    `169.254.169.254` and `.local`/`.internal` names) are refused
+    `169.254.169.254`, `.local`/`.internal` names, and IPv6 forms
+    embedding a private IPv4 — mapped `[::ffff:7f00:1]`, translated,
+    compatible, 6to4, NAT64 — plus ULA/link-local/Teredo prefixes)
+    are refused
     unless the entry is bound to that exact origin — binding is the
-    consent; the vault's own Settings routes are never a fetch
+    consent; an IPv4-mapped binding (`http://[::ffff:7f00:1]:8080`)
+    canonicalizes to the embedded IPv4 origin
+    (`http://127.0.0.1:8080`), so either spelling matches the other.
+    The vault's own Settings routes are never a fetch
     target, and caller headers that would impersonate the Settings
     UI (`x-dsh-vault`, `Origin`, `Cookie`, `Host`, …) are stripped.
     Redirects that change origin (host, https→http downgrade, or
@@ -74,7 +81,10 @@ dsh plugin --profile web add github:6zev/dsh-vault
     available the request lands in a pending queue decided in
     Settings/banner and the tool returns `pending_approval`.
   - **Ask every use** (`strict`) — approval on every use, granting
-    that one use only.
+    that one use only. A strict one-shot is bound to the exact batch
+    of entries+scopes it was approved for and claimed atomically by
+    the retry of that batch: a parallel different call cannot spend
+    it while a sibling approval is outstanding (it asks for its own).
   Boundaries that are not approval stay enforced in every mode,
   including `never`: origin-binding mismatch is refused,
   origin-changing redirects never carry the credential, **Allow in shell** off
@@ -157,13 +167,32 @@ Placeholder substitution (`{{vault:name}}` inside the command string)
 is deliberately **not** offered: it would put the value in the command
 line (visible in `ps`) — use env injection.
 
-Scrubbing covers exact values of any length plus URL-encoded and
-base64 forms, registered per use (usernames are metadata and are not
-masked); the master key and secret-looking host env values are also
-registered as defense-in-depth. A secret prefix left at the byte-cap
-cut of truncated output is masked too. A very short secret may mask
-coincidental output. A value transformed further (reversed, split,
-hashed) is not caught.
+Scrubbing covers exact values of any length plus, for secrets of at
+least 8 bytes, derived forms a command commonly emits: hex
+(lower/upper), base64 wrapped at 76/64 columns or any width
+(whitespace-insensitive) and unpadded, form-encoding (`+` for
+space), lowercase percent-encoding, percent-encode-every-byte, and
+JSON-escaped (`\"`, `\\`, `\uXXXX`) forms — registered per use
+(usernames are metadata and are not masked); the master key and
+secret-looking host env values are also registered as
+defense-in-depth. Derived forms are not registered for secrets
+under 8 bytes (their hex/base64 look like common strings), though
+the exact value still masks at any length. A secret prefix left at
+the byte-cap cut of truncated output is masked too. A very short
+secret may mask coincidental output. A value transformed further
+(reversed, split with other characters, hashed, encrypted) is not
+caught.
+
+**Known limitation (approval scope).** In `first-use`/`strict`
+modes an approval binds to entry + scope (`run`, `fetch:<origin>`),
+not to the exact command, method or path: the dialog/banner shows
+the entry and scope, so approving one command and then retrying a
+different command with the same entries (or a different method/path
+on the same origin) spends the same approval. Binding approvals to
+the concrete action is a separate UX round, not yet implemented —
+until then do not treat strict/first-use as the only barrier
+against a prompt-injected agent; fetch-only (Allow in shell off)
+with pre-bound origins is the narrower surface.
 
 ## Config
 
