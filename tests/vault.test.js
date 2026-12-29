@@ -24,7 +24,7 @@ test('crypto roundtrip, tamper and AAD transplant fail', () => {
 test('store: keyfile + entries 0600, dir 0700, no value in metadata/files', () => {
   const { store } = makeVault();
   const entry = store.create({ name: 'Coolify API key (prod)', kind: 'api_key', value: SECRET, host: 'https://API.Example.com:8443/x' });
-  assert.equal(entry.host, 'api.example.com');
+  assert.equal(entry.host, 'https://api.example.com:8443', 'binding stored as origin');
   assert.ok(!JSON.stringify(entry).includes(SECRET));
   assert.ok(!JSON.stringify(store.listEntries()).includes(SECRET));
   const raw = readFileSync(store.entriesPath, 'utf8');
@@ -40,17 +40,23 @@ test('store: keyfile + entries 0600, dir 0700, no value in metadata/files', () =
   assert.ok(!('host' in round.find((e) => e.id === bare.id)));
 });
 
-test('env master key wins; rotate re-encrypts and old key cannot open', () => {
+test('env master key wins and rotate is refused; keyfile rotate re-encrypts, old key cannot open', () => {
   const envKey = generateMasterKey();
   const { store } = makeVault({ env: { DSH_VAULT_KEY: envKey.toString('base64') } });
-  const entry = store.create({ name: 'K', value: SECRET });
+  store.create({ name: 'K', value: SECRET });
   assert.equal(store.keySource, 'env');
-  const before = store.listRecords()[0].sealed;
-  store.rotateKey();
-  const after = store.listRecords()[0].sealed;
+  assert.throws(() => store.rotateKey(), /DSH_VAULT_KEY/, 'rotate under env key would orphan entries on restart');
+  assert.equal(store.secret(store.listRecords()[0]), SECRET, 'vault untouched after refused rotate');
+
+  const kf = makeVault();
+  const entry = kf.store.create({ name: 'K', value: SECRET });
+  const oldKey = kf.store.masterKey();
+  const before = kf.store.listRecords()[0].sealed;
+  kf.store.rotateKey();
+  const after = kf.store.listRecords()[0].sealed;
   assert.notEqual(after.data, before.data);
-  assert.throws(() => openValue(envKey, after, `${entry.id}:api_key`));
-  assert.equal(store.secret(store.listRecords()[0]), SECRET);
+  assert.throws(() => openValue(oldKey, after, `${entry.id}:api_key`));
+  assert.equal(kf.store.secret(kf.store.listRecords()[0]), SECRET);
 });
 
 test('resolver: aliases, short name, unique fragment, ambiguous, unknown', () => {
@@ -68,13 +74,18 @@ test('resolver: aliases, short name, unique fragment, ambiguous, unknown', () =>
   assert.equal(single.store.resolve('github').id, only.id);
 });
 
-test('host binding rules', () => {
+test('host binding rules: origin scheme+host+port', () => {
   assert.equal(normalizeHost('https://API.Example.com:8443/p'), 'api.example.com');
-  assert.equal(hostAllowed('', 'anything.example'), true);
-  assert.equal(hostAllowed('api.example.com', 'api.example.com'), true);
-  assert.equal(hostAllowed('api.example.com', 'evil.example.com'), false);
-  assert.equal(hostAllowed('*.example.com', 'api.example.com'), true);
-  assert.equal(hostAllowed('*.example.com', 'example.com'), false);
+  assert.equal(hostAllowed('', 'https://anything.example'), true);
+  assert.equal(hostAllowed('api.example.com', 'https://api.example.com'), true);
+  assert.equal(hostAllowed('api.example.com', 'http://api.example.com'), false, 'legacy binding implies https');
+  assert.equal(hostAllowed('api.example.com', 'https://evil.example.com'), false);
+  assert.equal(hostAllowed('*.example.com', 'https://api.example.com'), true);
+  assert.equal(hostAllowed('*.example.com', 'https://example.com'), false);
+  assert.equal(hostAllowed('https://api.example.com', 'https://api.example.com:8443'), false, 'origin binding pins default port');
+  assert.equal(hostAllowed('https://api.example.com:8443', 'https://api.example.com:8443'), true);
+  assert.equal(hostAllowed('http://127.0.0.1:8080', 'http://127.0.0.1:8080'), true, 'explicit http binding');
+  assert.equal(hostAllowed('http://127.0.0.1:8080', 'http://127.0.0.1:9090'), false);
 });
 
 test('pending request fill flow; deny; existing returns ready', async () => {
@@ -194,11 +205,11 @@ test('vault_fetch: header injection, host binding, first-use bind, scrub, redire
     assert.equal(result.httpStatus, 200);
     assert.equal(seen.at(-1).auth, `Bearer ${SECRET}`);
     assert.ok(!result.responseBody.includes(SECRET));
-    assert.equal(store.listEntries()[0].host, '127.0.0.1', 'first fetch binds host');
+    assert.equal(store.listEntries()[0].host, `http://127.0.0.1:${port}`, 'first fetch binds origin');
     // bound entry refused for other host (before approval)
     await assert.rejects(
       () => service.fetch({ url: 'https://evil.example.com/me', entry: 'API' }, execAs()),
-      /bound to 127\.0\.0\.1/,
+      /bound to http:\/\/127\.0\.0\.1/,
     );
     // same-host redirect keeps working; cross-host with bound entry refused
     const redir = await service.fetch({ url: `http://127.0.0.1:${port}/redirect`, entry: 'API' }, execAs());

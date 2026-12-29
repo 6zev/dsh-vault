@@ -6,10 +6,10 @@ import { VaultService } from '../lib/vault.js';
 
 export const SECRET = 'fixture-secret-9f8e7d6c5b';
 
-export function makeVault({ approvalProvider, fetchImpl, env = {} } = {}) {
+export function makeVault({ approvalProvider, fetchImpl, env = {}, config = {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'dsh-vault-test-'));
   const store = new VaultStore({ dshHome: home }, env);
-  const service = new VaultService({ store, config: {}, approvalProvider, fetchImpl });
+  const service = new VaultService({ store, config, approvalProvider, fetchImpl });
   return { home, store, service };
 }
 
@@ -29,7 +29,7 @@ export function mockRes() {
   };
 }
 
-export function mockReq(method, body, headers = { host: 'localhost' }) {
+export function mockReq(method, body, headers = { host: 'localhost', origin: 'http://localhost', 'x-dsh-vault': '1' }) {
   return {
     method,
     headers,

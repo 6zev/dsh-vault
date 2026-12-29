@@ -34,7 +34,7 @@ test('never is the fresh-install default: run+fetch existing entry, approval nev
   assert.equal(fetched.status, 'done');
   assert.equal(seen[0].headers.authorization, `Bearer ${SECRET}`);
   assert.ok(!fetched.responseBody.includes(SECRET));
-  assert.equal(store.listEntries()[0].host, 'api.example.com', 'first fetch auto-binds in never mode');
+  assert.equal(store.listEntries()[0].host, 'https://api.example.com', 'first fetch auto-binds origin in never mode');
 
   assert.equal(approval.state.calls, 0, 'host approval service must not be called');
   assert.equal(store.pending().approvals.length, 0, 'no pending approval created');
@@ -44,7 +44,7 @@ test('never is the fresh-install default: run+fetch existing entry, approval nev
   assert.equal(uses.length, 2);
   assert.ok(uses.every((e) => e.approvalMode === 'never'), 'every use audited with approvalMode');
   const bound = audit.trim().split('\n').map((l) => JSON.parse(l)).find((e) => e.event === 'host_bound');
-  assert.equal(bound?.host, 'api.example.com', 'auto-bind audited');
+  assert.equal(bound?.host, 'https://api.example.com', 'auto-bind audited');
   assert.equal(bound?.approvalMode, 'never');
 });
 

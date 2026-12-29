@@ -35,11 +35,22 @@ dsh plugin --profile web add github:6zev/dsh-vault
     `pending_fill` or `ready`. The guide prompt forbids asking the user
     to paste secrets in chat.
   - `vault_run {command, env: {VAR: "vault:<id>"}, cwd, timeoutSeconds}`
-    — secret in env only, never argv; stdout/stderr scrubbed.
+    — secret in env only, never argv; stdout/stderr scrubbed. The
+    shell gets a **minimal allowlisted environment** (`PATH`, `HOME`,
+    `LANG`, `TERM`, `TMPDIR`, `USER`, … plus plugin-config `passEnv`
+    names) — never the host's full `process.env`, so `DSH_VAULT_KEY`
+    and provider API keys cannot leak through `env`; secret-looking
+    names are refused even via `passEnv`. Timeout kills the whole
+    process group.
   - `vault_fetch {url, entry, authScheme: bearer|basic|header}` —
-    host-bound header injection; the first fetch binds an unbound
-    entry to that host (audited); cross-host redirects never carry the credential (bound
-    entries refuse them outright).
+    **origin-bound** header injection (scheme + host + port); the
+    first fetch binds an unbound entry to that origin (audited).
+    Plaintext `http` is refused unless the entry is explicitly bound
+    to an `http://host:port` origin (loopback unbound excepted, which
+    auto-binds); a legacy plain-host binding implies https. Redirects
+    that change origin (host, https→http downgrade, or port) never
+    carry the credential — bound entries refuse them outright. The
+    response is streamed with a byte cap, not buffered whole.
 - **Approval modes** (Settings > Vault > Protection, `/vault status`
   shows the current one):
   - **Never ask** (`never`, **default**) — an existing entry is used
@@ -49,7 +60,7 @@ dsh plugin --profile web add github:6zev/dsh-vault
     entry fail with a not-found error telling the agent to
     `vault_request` it. This matches Muse / OpenMinis Secure Vault.
   - **Ask first use per session** (`first-use`) — first use per
-    conversation + entry + scope (`run`, `fetch:<host>`) needs
+    conversation + entry + scope (`run`, `fetch:<origin>`) needs
     approval through the host approval service (`ctx.approval`,
     fail-closed) when an agent is present; if no answerer is
     available the request lands in a pending queue decided in
@@ -57,14 +68,19 @@ dsh plugin --profile web add github:6zev/dsh-vault
   - **Ask every use** (`strict`) — approval on every use, granting
     that one use only.
   Boundaries that are not approval stay enforced in every mode,
-  including `never`: host-binding mismatch is refused, cross-host
-  redirects never carry the credential, **Allow in shell** off
+  including `never`: origin-binding mismatch is refused,
+  origin-changing redirects never carry the credential, **Allow in shell** off
   refuses `vault_run` (fetch only), use-once entries are deleted
   after use, subagent sessions are blocked, output is scrubbed, and
   every use is written to the audit ledger with its approval mode.
-  The first fetch still auto-binds an unbound entry to that host in
-  `never` mode (audited as `host_bound`); pre-bind the host in
+  The first fetch still auto-binds an unbound entry to that origin in
+  `never` mode (audited as `host_bound`); pre-bind the origin in
   Settings if you want that pinned before any use.
+  **Upgrading to 0.2.1:** bindings are origins now. A bare-host
+  binding stored by ≤0.2.0 (e.g. auto-bound `127.0.0.1` from a
+  loopback http fetch) is read as https-only, so re-bind such an
+  entry explicitly to `http://127.0.0.1:<port>` in Settings if you
+  still fetch it over loopback http.
   **Upgrading from 0.1.x:** a legacy `strictMode: true` migrates to
   `strict`; anything else becomes `never` — note this is a behavior
   change from 0.1.x's ask-first-use default. Tighten it any time in
@@ -90,7 +106,17 @@ unique fragment — ambiguous matches are refused with candidates listed.
   AAD = entry id + kind, so a sealed blob cannot be transplanted).
 - Master key: `DSH_VAULT_KEY` env (base64/hex, 32 bytes) if set, else a
   generated `master.key` keyfile (`0600`). `/vault rotate` re-encrypts
-  everything under a fresh keyfile key.
+  everything under a fresh keyfile key — **refused while
+  `DSH_VAULT_KEY` is set** (the env key would override the rotated
+  keyfile on restart and orphan every entry; unset it first or rotate
+  the env value yourself). Rotate is crash-atomic (journal + staged
+  `*.new` files, old pair kept as `*.bak`): a crash mid-rotate leaves
+  the vault fully old or fully new, recovered on next load.
+- Settings routes require the plugin enabled, an `x-dsh-vault: 1`
+  header and a matching `Origin` on **every** route (state included),
+  since plugin routes are not behind the host token gate in every
+  version. Residual: a LAN attacker who can set headers freely is
+  equivalent to UI access — keep dsh behind its own auth/proxy.
 - `settings.json`, `pending.json` (no secrets), `audit.jsonl`.
 
 **Honest limits.** This protects against vault-file / backup / log
@@ -110,14 +136,19 @@ Placeholder substitution (`{{vault:name}}` inside the command string)
 is deliberately **not** offered: it would put the value in the command
 line (visible in `ps`) — use env injection.
 
-Scrubbing covers exact values ≥ 6 chars plus URL-encoded and base64
-forms registered at use time; a value transformed further (reversed,
-split, hashed) is not caught.
+Scrubbing covers exact values of any length plus URL-encoded and
+base64 forms, registered per use (usernames are metadata and are not
+masked); the master key and secret-looking host env values are also
+registered as defense-in-depth. A very short secret may mask
+coincidental output. A value transformed further (reversed, split,
+hashed) is not caught.
 
 ## Config
 
 Plugin config: `enabled` (default true), `maxOutputBytes` (default
-65536). Protection settings live in Settings > Vault and persist in
+65536), `passEnv` (default `[]`: extra env names `vault_run` may
+inherit; secret-looking names always refused). Protection settings
+live in Settings > Vault and persist in
 `settings.json` (`approvalMode` default `never`, allow-in-shell
 default on).
 
