@@ -57,12 +57,13 @@ test('proxy: Origin public + Host internal + X-Forwarded-Host public loads state
   }), res);
   assert.equal(res.statusCode, 200, 'Forwarded host= accepted');
 
-  // X-Forwarded-Host chain: first value is the client-facing host.
+  // X-Forwarded-Host chain: LAST value wins (0.2.5) — an appending
+  // proxy puts the client-supplied value first, its own last.
   res = mockRes();
   await byPath['/dsh-vault/state'](mockReq('GET', undefined, {
-    ...PROXY_HEADERS, 'x-forwarded-host': `${PUBLIC}, internal-proxy`,
+    ...PROXY_HEADERS, 'x-forwarded-host': `spoofed.example, ${PUBLIC}`,
   }), res);
-  assert.equal(res.statusCode, 200, 'first forwarded host wins');
+  assert.equal(res.statusCode, 200, 'last forwarded host wins');
 });
 
 test('browser GET without Origin: sec-fetch-site same-origin/none + custom header accepted', async () => {

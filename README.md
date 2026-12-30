@@ -142,22 +142,30 @@ unique fragment — ambiguous matches are refused with candidates listed.
 - Settings routes require the plugin enabled, an `x-dsh-vault: 1`
   header and same-origin evidence on **every** route (state
   included), since plugin routes are not behind the host token gate
-  in every version. Evidence is proxy-aware (0.2.4): `Origin`
-  matching `Host`, or — behind a reverse proxy, where `Origin`
+  in every version. Evidence is proxy-aware and method-aware
+  (0.2.5): `Origin` matching `Host` (default ports `:80`/`:443`
+  normalized; forwarded headers then not consulted, so a malformed
+  one cannot veto), or — behind a reverse proxy, where `Origin`
   carries the public domain and `Host` the internal one — `Origin`
-  matching `X-Forwarded-Host` / `Forwarded host=` corroborated by
-  browser fetch metadata; browsers omit `Origin` on same-origin
-  GET, so absent `Origin` is accepted with
-  `sec-fetch-site: same-origin`/`none`. `sec-fetch-site: cross-site`
-  is always rejected, malformed/conflicting forwarded hosts are
-  rejected, and a caller with neither `Origin` nor fetch metadata
-  (curl/LAN) is rejected. Have the proxy overwrite (not
-  append-trust) `X-Forwarded-Host`. Residual: a LAN attacker who
+  matching the **last** `X-Forwarded-Host` / `Forwarded host=`
+  value corroborated by `sec-fetch-site: same-origin` only
+  (`same-site`/`none` never corroborate forwarded; an appending
+  proxy puts the client-supplied value first). Browsers omit
+  `Origin` on same-origin GET, so absent `Origin` is accepted with
+  `sec-fetch-site: same-origin`, plus `none` for GET only — mutate
+  POSTs need Origin matching Host/forwarded or `same-origin`
+  metadata. `sec-fetch-site` is allowlisted (`cross-site`,
+  `same-site`, duplicate/garbage values reject), malformed or
+  conflicting forwarded hosts reject when consulted, and a caller
+  with neither `Origin` nor fetch metadata (curl/LAN) is rejected.
+  Have the proxy **overwrite** (not append-trust)
+  `X-Forwarded-Host` and `Forwarded`. Residual: a LAN attacker who
   can set headers freely (including spoofed forwarded/fetch-metadata
   headers) is equivalent to UI access, and a DNS-rebinding page is
   same-origin to itself — keep dsh behind its own auth/proxy.
-  Guard rejections are logged with reason + evidence headers, and
-  the Settings page shows the real status/error on load failure.
+  Guard rejections are logged (pathname only, deduped for a
+  minute) with reason + evidence headers, and the Settings page
+  shows the real status/error on load failure.
   Note the dsh host's own request fence runs first and requires an
   attached `Origin` to name the `Host` authority (it ignores
   forwarded headers): behind a reverse proxy, pass the public
