@@ -143,9 +143,16 @@ unique fragment — ambiguous matches are refused with candidates listed.
   header and same-origin evidence on **every** route (state
   included), since plugin routes are not behind the host token gate
   in every version. Evidence is proxy-aware and method-aware
-  (0.2.5): `Origin` matching `Host` (default ports `:80`/`:443`
-  normalized; forwarded headers then not consulted, so a malformed
-  one cannot veto), or — behind a reverse proxy, where `Origin`
+  (0.2.5, header-shape hardening 0.2.6): a canonical serialized
+  `Origin` (`scheme://host[:port]` only — no userinfo/path/query/
+  fragment) matching `Host`, with default-port normalization
+  scheme-aware (a bare authority means the Origin scheme's default
+  port, so `http://host:443` ≠ `Host: host`); forwarded headers
+  then not consulted, so a malformed one cannot veto. Duplicate
+  headers are joined as Node joins them (never first-value wins),
+  duplicate `Forwarded host=` in one element is malformed, and
+  legit trailing-comma/trailing-dot/IDN/IPv6 spellings are
+  canonicalized. Or — behind a reverse proxy, where `Origin`
   carries the public domain and `Host` the internal one — `Origin`
   matching the **last** `X-Forwarded-Host` / `Forwarded host=`
   value corroborated by `sec-fetch-site: same-origin` only
